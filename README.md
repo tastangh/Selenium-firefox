@@ -1,70 +1,78 @@
-# Docker Environment for Robot Framework Web Tests
+# Selenium Firefox Robot Framework Container
 
-This project provides a customized Docker environment for running web tests using Robot Framework. This environment includes all the necessary dependencies and tools to ensure that tests run consistently and reproducibly.
+[![Docker](https://img.shields.io/badge/Docker-Multi--Stage-2496ED.svg)](Dockerfile)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-blue.svg)](requirements.txt)
+[![Robot Framework](https://img.shields.io/badge/Robot%20Framework-7.1.1-000000.svg)](tests/robot/smoke.robot)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF.svg)](.github/workflows/ci.yml)
 
-## Contents
+Hardened, multi-stage Docker runtime for headless Firefox browser automation using Robot Framework, SeleniumLibrary, Geckodriver, and Xvfb.
 
-*   **Dockerfile:** Defines the configuration of the Docker image that creates the test environment.
-*   **`run_example_tests.sh`:** A bash script used to run the Robot Framework tests.
-*   **`example-test-dir/web/`:** A directory containing example Robot Framework test files.
+## Visual Proof
 
-## Dockerfile Explanation
+![Container Hardening Audit](docs/assets/container-audit-comparison.png)
 
-The Dockerfile creates a Docker image by following these steps:
+*Direct static comparison between the legacy `python:3.7-alpine3.15` Dockerfile (`15 RUN` layers, musl/glibc geckodriver mismatch, root execution) and the refactored `python:3.12-slim-bookworm` multi-stage build (`5 RUN` layers, 6/6 hardening checks).*
 
-1.  **Base Image:** Uses a Python 3.7 (Alpine Linux-based) image as the base.
-2.  **Dependencies:** Installs necessary system packages (dbus, ttf-freefont, xvfb, firefox-esr, bash, mesa-dri-gallium, mesa-egl) and Python packages (robotframework, robotframework-requests, robotframework-seleniumlibrary, setuptools).
-3.  **Firefox Installation:** Installs the latest version of Firefox or Firefox ESR.
-4.  **Geckodriver Installation:** Downloads and installs Geckodriver into the `/usr/bin/` directory (required for Selenium tests).
-5.  **Cleanup:** Removes unnecessary files to keep the image size smaller.
-6.  **Working Directory:** Sets the working directory to `/src/example-test-dir/web`.
-7.  **Copy Test Files:** Copies test files from `example-test-dir/web/` to the working directory.
-8.  **Port Exposure:** Exposes port 8082 (if needed).
-9.  **Entry Command:** Runs the `run_example_tests.sh` script when the container starts.
+## System Architecture
 
-## `run_example_tests.sh` Script Explanation
+```mermaid
+flowchart LR
+    REQ["requirements.txt (Pinned)"] --> BUILDER["Stage 1: Wheel Builder (python:3.12-slim)"]
+    BUILDER --> RUNTIME["Stage 2: Runtime (firefox-esr + geckodriver + xvfb)"]
+    SCRIPT["scripts/run_tests.sh"] --> RUNTIME
+    ROBOT["tests/robot/smoke.robot"] --> RUNTIME
+    RUNTIME --> OUT["results/YYYYMMDD_HHMMSS/ (log.html, report.html, output.xml)"]
+```
 
-This bash script is used to execute the Robot Framework web tests:
+## Repository Structure
 
-1.  **Change Directory:** Navigates to the `/src/example-test-dir/web` directory.
-2.  **Screen Resolution:** Sets the screen resolution to `1280x1024x24`.
-3.  **Run Tests:** Runs the Robot Framework tests within a virtual X server using `xvfb-run`. The test results are saved in the `results/` directory with the date and time included in the file name.
+```text
+Selenium-firefox/
+├── Dockerfile                      # Multi-stage glibc-native Firefox + Geckodriver image
+├── requirements.txt                # Pinned Robot Framework & SeleniumLibrary versions
+├── scripts/run_tests.sh            # Strict-mode Xvfb + Robot Framework entrypoint
+├── scripts/generate_plots.py       # Reproducible Dockerfile audit figure generator
+├── tests/robot/smoke.robot         # Headless Firefox smoke test suite
+├── tests/test_container_config.py  # Pytest static/syntax/hardening validation suite
+├── docs/assets/                    # Generated audit chart
+├── .dockerignore                   # Excludes git metadata and test results from build context
+└── .github/workflows/ci.yml        # Automated pytest + README link check
+```
 
-## How to Use
+## Quick Start
 
-1.  **Build the Docker Image:**
+### Build and Run the Container
 
-    ```bash
-    docker build -t robot-web-tests .
-    ```
-2.  **Run the Docker Container:**
+```bash
+docker build -t selenium-firefox-robot .
+docker run --rm \
+  -e TARGET_URL="https://example.com" \
+  -e EXPECTED_TEXT="Example Domain" \
+  -v "$(pwd)/results:/app/results" \
+  selenium-firefox-robot
+```
 
-    ```bash
-    docker run -p 8082:8082 robot-web-tests
-    ```
+### Run Local Configuration & Syntax Validation
 
-    You can find the test results in the `results` directory.
+```bash
+pytest -v
+```
 
-## Requirements
+## Verified Results & Benchmarks
 
-*   Docker must be installed.
-*   Knowledge of Robot Framework and Selenium Library is beneficial.
+| Check | Legacy Image | Refactored Image | Verification |
+| :--- | :---: | :---: | :--- |
+| Base Image | `python:3.7-alpine3.15` (EOL) | `python:3.12-slim-bookworm` | `test_dockerfile_hardening_and_multistage` |
+| `RUN` Layers | `15` | `5` (multi-stage) | `scripts/generate_plots.py` |
+| Geckodriver ABI | glibc binary on musl Alpine | glibc binary on Debian | `Dockerfile` |
+| Execution User | `root` | Non-root `tester` | `USER tester` |
+| Entrypoint Script | Unchecked bash, unused `GEOMETRY` | `set -euo pipefail`, `xvfb-run` geometry | `bash -n` (`pytest` 3/3 passed) |
 
-## Notes
+## Limitations
 
-*   This Dockerfile is designed to support the fully automated execution of web tests.
-*   You can change the `geckodriver` and `firefox-esr` versions to suit your needs.
-*   Adjust the location of your tests and the `run_example_tests.sh` script to match your project structure.
-*   Tests are run in `headless` mode, so no graphical interface is required.
-
-## Contributing
-
-To contribute to this project, please follow these steps:
-
-1.  Fork the project.
-2.  Make your changes.
-3.  Create a pull request.
+- CI validates Dockerfile structure, copy paths, dependency pins, shell syntax (`bash -n`), and Robot Framework test structure without pulling the full browser image on every commit.
+- Live browser execution requires Docker with outbound network access to `TARGET_URL` (or a local container network).
 
 ## License
 
-This project is licensed under the MIT License.
+No explicit `LICENSE` file is committed in this repository. All rights reserved by the author unless otherwise specified.

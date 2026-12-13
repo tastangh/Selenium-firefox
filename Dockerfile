@@ -1,49 +1,51 @@
-FROM python:3.7-alpine3.15
+# syntax=docker/dockerfile:1
 
-ENV DEPS="\
-  dbus \
-  ttf-freefont \
-  xvfb \
-  firefox-esr \
-  bash \
-  mesa-dri-gallium \
-  mesa-egl \
-"
+ARG PYTHON_VERSION=3.12
+ARG GECKODRIVER_VERSION=0.35.0
 
-RUN pip install robotframework
-RUN pip install robotframework-requests
-RUN pip install --upgrade robotframework-seleniumlibrary
-RUN pip install --upgrade setuptools
+FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
 
-# Firefox-esr'yi güncelleyin veya Firefox'u kurun
-RUN apk update && \
-    apk add --no-cache ${DEPS} && \
-    apk add --no-cache --upgrade firefox-esr  # veya apk add --no-cache --upgrade firefox
+WORKDIR /build
+COPY requirements.txt .
+RUN pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
 
-# xvfb-run'ı kur
-RUN apk update && apk add --no-cache xvfb-run
+FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 
-# Install geckodriver
-RUN echo "Downloading geckodriver..." && \
-    wget -q https://github.com/mozilla/geckodriver/releases/download/v0.35.0/geckodriver-v0.35.0-linux64.tar.gz && \
-    echo "Extracting geckodriver..." && \
-    tar -C /usr/bin/ -xf geckodriver-*.tar.gz && \
-    echo "geckodriver install successful"
+ARG GECKODRIVER_VERSION=0.35.0
 
-# List packages and python modules installed
-RUN apk info -vv | sort && \
-    pip freeze
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    MOZ_HEADLESS=1 \
+    XVFB_GEOMETRY=1280x1024x24 \
+    TEST_DIR=/app/tests/robot \
+    RESULTS_DIR=/app/results
 
-# Cleanup
-RUN rm -rf /var/cache/apk/* /tmp/requirements.txt /geckodriver-*.tar.gz
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        dbus \
+        firefox-esr \
+        fonts-liberation \
+        xvfb \
+    && curl -fsSL "https://github.com/mozilla/geckodriver/releases/download/v${GECKODRIVER_VERSION}/geckodriver-v${GECKODRIVER_VERSION}-linux64.tar.gz" \
+        -o /tmp/geckodriver.tar.gz \
+    && tar -C /usr/local/bin -xzf /tmp/geckodriver.tar.gz \
+    && chmod +x /usr/local/bin/geckodriver \
+    && rm -rf /tmp/geckodriver.tar.gz /var/lib/apt/lists/*
 
-RUN mkdir -p /src/example-test-dir/web
-WORKDIR /src/example-test-dir/web
-RUN ls -l
-COPY example-test-dir/web .
-RUN ls -l
-RUN rm -rf /tmp/.X99-lock
+COPY --from=builder /wheels /wheels
+RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels
 
-EXPOSE 8082
-RUN chmod +x  /src/example-test-dir/web/run_integration_web_tests.sh
-CMD ["/src/example-test-dir/web/run_example_tests.sh"]
+RUN useradd --create-home --shell /bin/bash tester
+WORKDIR /app
+
+COPY --chown=tester:tester scripts/run_tests.sh /app/scripts/run_tests.sh
+COPY --chown=tester:tester tests/robot /app/tests/robot
+RUN chmod +x /app/scripts/run_tests.sh && mkdir -p /app/results && chown -R tester:tester /app
+
+USER tester
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD firefox-esr --version && geckodriver --version && robot --version
+
+ENTRYPOINT ["/app/scripts/run_tests.sh"]

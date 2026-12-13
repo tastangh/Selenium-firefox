@@ -1,0 +1,8 @@
+.git/
+.github/
+docs/
+results/
+__pycache__/
+*.pyc
+.pytest_cache/
+HANDOFF.md
